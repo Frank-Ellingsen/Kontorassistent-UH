@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.streamlit/secrets.toml
+chroma_db_index*/
+.env
+.vscode/
+scratch/
+out/
