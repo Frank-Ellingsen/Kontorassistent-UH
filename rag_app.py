@@ -11,7 +11,7 @@ import streamlit as st
 
 # --- STREAMLIT PAGE CONFIG ---
 st.set_page_config(
-    page_title="UiA Økonomi-Assistent v22 — Komplett Kontor-Copilot & Xledger Engine",
+    page_title="UiA Økonomi-Assistent v23 — Komplett Kontor-Copilot & Xledger Engine",
     page_icon="🏛️",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -393,11 +393,11 @@ def build_vector_db(folder_path, db_dir):
     
     client = chromadb.PersistentClient(path=db_dir)
     try:
-        client.delete_collection("statlig_okonomi_v22")
+        client.delete_collection("statlig_okonomi_v23")
     except Exception:
         pass
     
-    collection = client.create_collection("statlig_okonomi_v22", metadata={"hnsw:space": "cosine"})
+    collection = client.create_collection("statlig_okonomi_v23", metadata={"hnsw:space": "cosine"})
     
     documents, metadatas, ids = [], [], []
     
@@ -734,21 +734,22 @@ def get_demo_xledger_data():
     return df_master
 
 
-# --- MAIN STREAMLIT GUI (v22 UX ENHANCED) ---
+# --- MAIN STREAMLIT GUI (v23 UX ENHANCED) ---
 
 def main():
     # Initialize global local-scope variables early to prevent UnboundLocalError
     collection = None
     all_chunks_cache = []
 
-    default_dir = r"C:\Users\frank\Desktop\RAG-Statlig virksomhet"
+    possible_dirs = ["./data", "./knowledge", r"C:\Users\frank\Desktop\RAG-Statlig virksomhet", "."]
+    default_dir = next((d for d in possible_dirs if os.path.exists(d)), ".")
     folder_path = default_dir
-    db_dir = os.path.join(folder_path, "chroma_db_index_v22") if os.path.exists(folder_path) else "./chroma_db_index_v22"
+    db_dir = os.path.join(folder_path, "chroma_db_index_v23") if os.path.exists(folder_path) else "./chroma_db_index_v23"
 
     if HAS_VECTOR_LIBS and os.path.exists(db_dir):
         try:
             client = chromadb.PersistentClient(path=db_dir)
-            collection = client.get_collection("statlig_okonomi_v22")
+            collection = client.get_collection("statlig_okonomi_v23")
             db_data = collection.get(include=["documents", "metadatas"])
             all_chunks_cache = [
                 {"id": doc_id, "text": doc_text, "meta": doc_meta}
@@ -796,7 +797,7 @@ def main():
     with col_banner:
         st.markdown("""
         <div class="uia-header-banner">
-            <h1>🏛️ UiA Kontorassistent v22 — Arbeidsstasjon for Økonomistyring</h1>
+            <h1>🏛️ UiA Kontorassistent v23 — Arbeidsstasjon for Økonomistyring</h1>
             <p>Universitetet i Agder | P2P, BDM, MVA, Avstemming (§ 3.3.6), Lønn/A-melding, Xledger 2027 & Privat AI</p>
         </div>
         """, unsafe_allow_html=True)
@@ -815,7 +816,7 @@ def main():
             for msg in st.session_state.popup_messages:
                 st.chat_message(msg["role"]).write(msg["content"])
                 
-            if popup_input := st.chat_input("Skriv spørsmål...", key="popup_chat_input_v22"):
+            if popup_input := st.chat_input("Skriv spørsmål...", key="popup_chat_input_v23"):
                 st.session_state.popup_messages.append({"role": "user", "content": popup_input})
                 st.chat_message("user").write(popup_input)
                 
@@ -861,7 +862,7 @@ def main():
             "🚀 Fremtid & Kompetanse"
         ],
         index=0,
-        key="main_category_radio_v22"
+        key="main_category_radio_v23"
     )
 
     # Useful Verified Links Expander
@@ -878,20 +879,21 @@ def main():
 
     st.sidebar.header("⚙️ Innstillinger & System")
     
-    default_dir = r"C:\Users\frank\Desktop\RAG-Statlig virksomhet"
-    folder_path = st.sidebar.text_input("Mappe-sti (Directory):", value=default_dir, key="key_sidebar_folder_path_v22")
-    db_dir = os.path.join(folder_path, "chroma_db_index_v22") if os.path.exists(folder_path) else "./chroma_db_index_v22"
+    possible_dirs = ["./data", "./knowledge", r"C:\Users\frank\Desktop\RAG-Statlig virksomhet", "."]
+    default_dir = next((d for d in possible_dirs if os.path.exists(d)), ".")
+    folder_path = st.sidebar.text_input("Mappe-sti (Directory):", value=default_dir, key="key_sidebar_folder_path_v23")
+    db_dir = os.path.join(folder_path, "chroma_db_index_v23") if os.path.exists(folder_path) else "./chroma_db_index_v23"
     
     # Simple vs Expert mode toggle
     st.sidebar.markdown("---")
-    view_mode = st.sidebar.radio("Visningsmodus:", ["🟢 Enkel (Standard)", "🛠️ Ekspertmodus"], key="radio_view_mode_v22")
+    view_mode = st.sidebar.radio("Visningsmodus:", ["🟢 Enkel (Standard)", "🛠️ Ekspertmodus"], key="radio_view_mode_v23")
     is_expert = (view_mode == "🛠️ Ekspertmodus")
 
     if is_expert:
-        top_k = st.sidebar.slider("Antall treff (Top K):", min_value=1, max_value=15, value=5, key="key_sidebar_top_k_v22")
-        alpha = st.sidebar.slider("Vektordensitet (Vektor vs BM25):", min_value=0.0, max_value=1.0, value=0.6, step=0.1, key="key_sidebar_alpha_slider_v22")
-        enable_expansion = st.sidebar.checkbox("Aktiver Norsk Synonym-utvidelse", value=True, key="key_sidebar_enable_expansion_chk_v22")
-        use_reranker = st.sidebar.checkbox("Aktiver LLM Re-ranking (Ollama qwen2.5-coder:1.5b)", value=True, key="chk_use_reranker_v22")
+        top_k = st.sidebar.slider("Antall treff (Top K):", min_value=1, max_value=15, value=5, key="key_sidebar_top_k_v23")
+        alpha = st.sidebar.slider("Vektordensitet (Vektor vs BM25):", min_value=0.0, max_value=1.0, value=0.6, step=0.1, key="key_sidebar_alpha_slider_v23")
+        enable_expansion = st.sidebar.checkbox("Aktiver Norsk Synonym-utvidelse", value=True, key="key_sidebar_enable_expansion_chk_v23")
+        use_reranker = st.sidebar.checkbox("Aktiver LLM Re-ranking (Ollama qwen2.5-coder:1.5b)", value=True, key="chk_use_reranker_v23")
     else:
         top_k = 5
         alpha = 0.6
@@ -904,7 +906,7 @@ def main():
         "Velg AI-Motor:",
         ["🦙 Ollama (Lokal, 100% Privat)", "✨ Google Gemini (Sky-API)", "🌐 OpenAI (Sky-API)", "🧠 Anthropic Claude (Sky-API)", "❌ Kun Kildeutdrag (Ingen AI)"],
         index=0,
-        key="radio_ai_provider_v22"
+        key="radio_ai_provider_v23"
     )
 
     ollama_model = "llama3.1:latest"
@@ -920,11 +922,11 @@ def main():
         ollama_model = st.sidebar.selectbox(
             "Velg Ollama-modell:",
             ["llama3.1:latest", "qwen2.5:7b", "qwen2.5-coder:1.5b"],
-            key="select_ollama_model_v22"
+            key="select_ollama_model_v23"
         )
-        ollama_host = st.sidebar.text_input("Ollama URL:", value="http://localhost:11434", key="input_ollama_host_v22")
+        ollama_host = st.sidebar.text_input("Ollama URL:", value="http://localhost:11434", key="input_ollama_host_v23")
     elif ai_provider == "✨ Google Gemini (Sky-API)":
-        gemini_key = st.sidebar.text_input("Google Gemini API Key:", type="password", key="key_sidebar_gemini_key_input_v22", help="Hent API-nøkkel fra Google AI Studio (aistudio.google.com) eller oppgi ${{ secrets.GEMINI_API_KEY }}")
+        gemini_key = st.sidebar.text_input("Google Gemini API Key:", type="password", key="key_sidebar_gemini_key_input_v23", help="Hent API-nøkkel fra Google AI Studio (aistudio.google.com) eller oppgi ${{ secrets.GEMINI_API_KEY }}")
         gemini_model_choice = st.sidebar.selectbox(
             "Velg Gemini-modell:",
             [
@@ -936,26 +938,26 @@ def main():
                 "Annen (skriv under)"
             ],
             index=0,
-            key="select_gemini_model_v22"
+            key="select_gemini_model_v23"
         )
         if gemini_model_choice in ["Gemini Flash Lite (Lav kostnad)", "gemini-3.1-flash-lite"]:
             gemini_model = "gemini-3.1-flash-lite"
         elif gemini_model_choice == "Annen (skriv under)":
-            gemini_model = st.sidebar.text_input("Egendefinert Gemini modellnavn:", value="gemini-3.1-flash-lite", key="input_custom_gemini_model_v22")
+            gemini_model = st.sidebar.text_input("Egendefinert Gemini modellnavn:", value="gemini-3.1-flash-lite", key="input_custom_gemini_model_v23")
         else:
             gemini_model = gemini_model_choice
     elif ai_provider == "🌐 OpenAI (Sky-API)":
-        openai_key = st.sidebar.text_input("OpenAI API Key:", type="password", key="key_sidebar_openai_key_input_v22")
-        openai_model = st.sidebar.selectbox("Velg OpenAI-modell:", ["gpt-4o-mini", "gpt-4o", "gpt-3.5-turbo"], key="select_openai_model_v22")
+        openai_key = st.sidebar.text_input("OpenAI API Key:", type="password", key="key_sidebar_openai_key_input_v23")
+        openai_model = st.sidebar.selectbox("Velg OpenAI-modell:", ["gpt-4o-mini", "gpt-4o", "gpt-3.5-turbo"], key="select_openai_model_v23")
     elif ai_provider == "🧠 Anthropic Claude (Sky-API)":
-        claude_key = st.sidebar.text_input("Anthropic Claude API Key:", type="password", key="key_sidebar_claude_key_input_v22")
-        claude_model = st.sidebar.selectbox("Velg Claude-modell:", ["claude-3-5-sonnet-20241022", "claude-3-5-haiku-20241022", "claude-3-haiku-20240307"], key="select_claude_model_v22")
+        claude_key = st.sidebar.text_input("Anthropic Claude API Key:", type="password", key="key_sidebar_claude_key_input_v23")
+        claude_model = st.sidebar.selectbox("Velg Claude-modell:", ["claude-3-5-sonnet-20241022", "claude-3-5-haiku-20241022", "claude-3-haiku-20240307"], key="select_claude_model_v23")
 
     # Vector DB status check
     st.sidebar.markdown("---")
-    if st.sidebar.button("🔄 Re-indekser Vektor-DB v22", key="key_sidebar_rebuild_db_btn_v22"):
+    if st.sidebar.button("🔄 Re-indekser Vektor-DB v23", key="key_sidebar_rebuild_db_btn_v23"):
         if os.path.exists(folder_path):
-            with st.spinner("Bygger ny vektordatabase (v22)..."):
+            with st.spinner("Bygger ny vektordatabase (v23)..."):
                 build_vector_db(folder_path, db_dir)
         else:
             st.sidebar.error(f"Finner ikke mappen: {folder_path}")
@@ -966,8 +968,8 @@ def main():
     if HAS_VECTOR_LIBS and os.path.exists(db_dir):
         try:
             client = chromadb.PersistentClient(path=db_dir)
-            collection = client.get_collection("statlig_okonomi_v22")
-            st.sidebar.success(f"🟢 Vektor-DB v22 Aktiv ({collection.count()} segmenter)")
+            collection = client.get_collection("statlig_okonomi_v23")
+            st.sidebar.success(f"🟢 Vektor-DB v23 Aktiv ({collection.count()} segmenter)")
             
             db_data = collection.get(include=["documents", "metadatas"])
             all_chunks_cache = [
@@ -975,12 +977,12 @@ def main():
                 for doc_id, doc_text, doc_meta in zip(db_data["ids"], db_data["documents"], db_data["metadatas"])
             ]
         except Exception:
-            st.sidebar.warning("🟡 Vektor-DB v22 ikke bygget ennå.")
+            st.sidebar.warning("🟡 Vektor-DB v23 ikke bygget ennå.")
 
     file_filter = "Alle dokumenter"
     if is_expert and all_chunks_cache:
         available_files = sorted(list(set(item["meta"]["filename"] for item in all_chunks_cache)))
-        file_filter = st.sidebar.selectbox("Filtrer kildedokument:", ["Alle dokumenter"] + available_files, key="key_sidebar_file_filter_select_v22")
+        file_filter = st.sidebar.selectbox("Filtrer kildedokument:", ["Alle dokumenter"] + available_files, key="key_sidebar_file_filter_select_v23")
 
 
 
@@ -1094,19 +1096,19 @@ def main():
             
             quick_query = None
             with col1:
-                if st.button("🛒 P2P & Terskelverdier", key="btn_p2p_v22"):
+                if st.button("🛒 P2P & Terskelverdier", key="btn_p2p_v23"):
                     quick_query = "Hva er terskelverdiene og reglene for innkjøp og avrop på rammeavtaler ved UiA?"
             with col2:
-                if st.button("✍️ BDM & Attestasjon", key="btn_bdm_v22"):
+                if st.button("✍️ BDM & Attestasjon", key="btn_bdm_v23"):
                     quick_query = "Hva stilles det av krav til BDM, attestasjon og to-manns-prinsippet ved utbetalinger?"
             with col3:
-                if st.button("📊 SRS 9 vs SRS 10", key="btn_srs_v22"):
+                if st.button("📊 SRS 9 vs SRS 10", key="btn_srs_v23"):
                     quick_query = "Hva er forskjellen på Oppdragsforskning SRS 9 og Bidragsforskning SRS 10, samt gjennomstrømmingsmidler?"
             with col4:
-                if st.button("🧾 MVA & Korreksjon", key="btn_mva_quick_v22"):
+                if st.button("🧾 MVA & Korreksjon", key="btn_mva_quick_v23"):
                     quick_query = "Hva gjelder for MVA på oppdrag kontra bidrag, MVA-snudd avregning på utlandskjøp, og stornering av feilført bilag iht. SRS 3?"
             with col5:
-                if st.button("💸 Lønn & NAV-Refusjon", key="btn_payroll_quick_v22"):
+                if st.button("💸 Lønn & NAV-Refusjon", key="btn_payroll_quick_v23"):
                     quick_query = "Hvilke oppgaver inngår i lønnsarbeid, timelister i EU-prosjekter, A-melding og avstemming av sykepengerefusjon fra NAV på konto 580?"
 
             default_search = quick_query if quick_query else ""
@@ -1129,7 +1131,7 @@ def main():
                 "Refresh Xledger: Hvilke endringer skjer i BDM, P2P og balanseavstemming ved overgang fra Unit4 til Xledger i 2027?"
             ]
             
-            selected_preset = st.selectbox("Velg forhåndsdefinert problemstilling:", preset_options, key="select_preset_query_v22")
+            selected_preset = st.selectbox("Velg forhåndsdefinert problemstilling:", preset_options, key="select_preset_query_v23")
             
             if selected_preset != "-- Velg forhåndsspørsmål eller skriv eget under --":
                 preset_text = selected_preset.split(": ", 1)[1] if ": " in selected_preset else selected_preset
@@ -1137,11 +1139,11 @@ def main():
             else:
                 default_search = quick_query if quick_query else ""
                 
-            query = st.text_input("🔍 Søk i regelverk og håndbøker (eller rediger spørsmålet over):", value=default_search, key="key_main_search_query_input_v22")
+            query = st.text_input("🔍 Søk i regelverk og håndbøker (eller rediger spørsmålet over):", value=default_search, key="key_main_search_query_input_v23")
             
             if query:
                 if collection is None or not all_chunks_cache:
-                    st.warning("Vektor-databasen v22 er ikke klar. Bygg den fra sidemenyen.")
+                    st.warning("Vektor-databasen v23 er ikke klar. Bygg den fra sidemenyen.")
                 else:
                     with st.spinner("Kjører presist hybrid-søk..."):
                         search_query = expand_query(query) if enable_expansion else query
@@ -1230,7 +1232,7 @@ Svar på norsk. Vær strukturert, praktisk og oppgi eksplisitte kildehenvisninge
                                     data=word_bytes,
                                     file_name=f"UiA_Oppslag_{re.sub(r'[^a-zA-Z0-9]', '_', query[:20])}.docx",
                                     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                    key="btn_dl_word_v22"
+                                    key="btn_dl_word_v23"
                                 )
                         with exp_col2:
                             if excel_bytes:
@@ -1239,7 +1241,7 @@ Svar på norsk. Vær strukturert, praktisk og oppgi eksplisitte kildehenvisninge
                                     data=excel_bytes,
                                     file_name=f"UiA_RAG_Treff_{re.sub(r'[^a-zA-Z0-9]', '_', query[:20])}.xlsx",
                                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                    key="btn_dl_excel_v22"
+                                    key="btn_dl_excel_v23"
                                 )
 
                         st.markdown("---")
@@ -1258,7 +1260,7 @@ Svar på norsk. Vær strukturert, praktisk og oppgi eksplisitte kildehenvisninge
             st.subheader("📑 Statens Standard Kontoplan (R-102) — Oversikt for UH-sektoren")
             df_kp = pd.DataFrame(KONTOPLAN_DATA)
             klasser_list = ["Alle kontoklasser (1-8)"] + sorted(list(df_kp["Klasse"].unique()))
-            selected_klasse = st.selectbox("Filtrer på kontoklasse:", klasser_list, key="select_kontoklasse_filter_v22")
+            selected_klasse = st.selectbox("Filtrer på kontoklasse:", klasser_list, key="select_kontoklasse_filter_v23")
             
             if selected_klasse != "Alle kontoklasser (1-8)":
                 df_display = df_kp[df_kp["Klasse"] == selected_klasse]
@@ -1280,13 +1282,13 @@ Svar på norsk. Vær strukturert, praktisk og oppgi eksplisitte kildehenvisninge
                     "💸 Lønn / A-melding & NAV-refusjon",
                     "🔄 Xledger Overgang (Informasjon om nye rutiner i 2027)"
                 ],
-                key="select_email_scenario_v22"
+                key="select_email_scenario_v23"
             )
 
-            researcher_name = st.text_input("Mottakers navn / tittel:", value="Kjære forsker / kollega", key="input_researcher_name_v22")
-            custom_question = st.text_area("Spørsmål eller fritekst:", placeholder="f.eks.: 'Hvorfor må jeg betale MVA på min konsulentavtale fra utlandet?'", key="input_custom_email_q_v22")
+            researcher_name = st.text_input("Mottakers navn / tittel:", value="Kjære forsker / kollega", key="input_researcher_name_v23")
+            custom_question = st.text_area("Spørsmål eller fritekst:", placeholder="f.eks.: 'Hvorfor må jeg betale MVA på min konsulentavtale fra utlandet?'", key="input_custom_email_q_v23")
 
-            if st.button("✉️ Generer Svar-E-post", key="btn_generate_email_v22"):
+            if st.button("✉️ Generer Svar-E-post", key="btn_generate_email_v23"):
                 if not collection or not all_chunks_cache:
                     st.warning("Vektor-databasen er ikke klar.")
                 else:
@@ -1306,7 +1308,7 @@ Svar på norsk. Vær strukturert, praktisk og oppgi eksplisitte kildehenvisninge
                                 user_prompt = f"Mottaker: {researcher_name}\nScenario/Spørsmål: {search_prompt}\n\nKildegrunnlag:\n{context_email}\n\nSkriv e-postutkastet på norsk:"
                                 email_draft = get_ai_response(user_prompt, sys_inst)
                                 st.subheader("📧 Generert E-postutkast")
-                                st.text_area("E-postutkast:", value=email_draft, height=350, key="txt_area_email_result_v22")
+                                st.text_area("E-postutkast:", value=email_draft, height=350, key="txt_area_email_result_v23")
                             except Exception as e:
                                 st.error(f"Kunne ikke generere e-post: {e}")
 
@@ -1334,12 +1336,12 @@ Svar på norsk. Vær strukturert, praktisk og oppgi eksplisitte kildehenvisninge
                 """)
             with mva_t2:
                 st.markdown("#### 🧮 MVA & Storneringskalkulator")
-                feil_belop = st.number_input("Feilført beløp (kr):", value=45000.0, step=1000.0, key="num_feil_belop_v22")
-                feil_konto = st.text_input("Feilaktig konto/prosjekt:", value="Konto 6700 / Prosjekt 10045", key="txt_feil_konto_v22")
-                korrekt_konto = st.text_input("Korrekt konto/prosjekt:", value="Konto 6700 / Prosjekt 10099", key="txt_korrekt_konto_v22")
-                orig_bilagsnr = st.text_input("Opprinnelig Bilagsnummer:", value="BILAG-2026-8841", key="txt_orig_bilagsnr_v22")
+                feil_belop = st.number_input("Feilført beløp (kr):", value=45000.0, step=1000.0, key="num_feil_belop_v23")
+                feil_konto = st.text_input("Feilaktig konto/prosjekt:", value="Konto 6700 / Prosjekt 10045", key="txt_feil_konto_v23")
+                korrekt_konto = st.text_input("Korrekt konto/prosjekt:", value="Konto 6700 / Prosjekt 10099", key="txt_korrekt_konto_v23")
+                orig_bilagsnr = st.text_input("Opprinnelig Bilagsnummer:", value="BILAG-2026-8841", key="txt_orig_bilagsnr_v23")
 
-                if st.button("📋 Generer Storneringsforslag", key="btn_stornering_v22"):
+                if st.button("📋 Generer Storneringsforslag", key="btn_stornering_v23"):
                     st.code(f"""
 STEG 1: STORNERING (Reverser opprinnelig føring på {orig_bilagsnr})
   Kredit: {feil_konto}  | kr {feil_belop:,.2f}
@@ -1358,7 +1360,7 @@ STEG 2: NY KORREKT BOKFØRING
             st.markdown("---")
             st.markdown("### 📊 A-Melding vs. Hovedbok Sammenligner")
             
-            if st.button("📥 Last inn demo-data for Lønnsavstemming", key="btn_demo_payroll_v22"):
+            if st.button("📥 Last inn demo-data for Lønnsavstemming", key="btn_demo_payroll_v23"):
                 df_hb_demo, df_altinn_demo = get_demo_payroll_data()
                 st.session_state["demo_hb"] = df_hb_demo
                 st.session_state["demo_altinn"] = df_altinn_demo
@@ -1379,7 +1381,7 @@ STEG 2: NY KORREKT BOKFØRING
             st.subheader("⚖️ Balanseavstemming (§ 3.3.6) & Reconciliation Engine")
             st.markdown("### 📊 Sammenlign To Filer (Hovedbok vs. Bank / Reskontro)")
 
-            if st.button("📥 Last inn demo-data (Hovedbok vs. Bank)", key="btn_demo_rec_v22"):
+            if st.button("📥 Last inn demo-data (Hovedbok vs. Bank)", key="btn_demo_rec_v23"):
                 df_a_demo, df_b_demo = get_demo_reconciliation_data()
                 st.session_state["rec_a"] = df_a_demo
                 st.session_state["rec_b"] = df_b_demo
@@ -1404,8 +1406,8 @@ STEG 2: NY KORREKT BOKFØRING
             st.subheader("🇪🇺 BOA, EU-Prosjekter & Lønnsmodul (215-Dagers Regelen)")
             col_eu1, col_eu2 = st.columns(2)
             with col_eu1:
-                arslonn = st.number_input("Årslønn i NOK (inkl. AGA/SPK):", value=850000.0, step=10000.0, key="num_eu_arslonn_v22")
-                timer = st.number_input("Registrerte timer i måneden:", value=45.0, step=5.0, key="num_eu_timer_v22")
+                arslonn = st.number_input("Årslønn i NOK (inkl. AGA/SPK):", value=850000.0, step=10000.0, key="num_eu_arslonn_v23")
+                timer = st.number_input("Registrerte timer i måneden:", value=45.0, step=5.0, key="num_eu_timer_v23")
             with col_eu2:
                 dagsats = arslonn / 215.0
                 timesats = dagsats / 7.5
@@ -1431,7 +1433,7 @@ STEG 2: NY KORREKT BOKFØRING
 
             st.markdown("---")
             st.markdown("### 🧹 Masterdata Datavask-verktøy")
-            if st.button("📥 Last inn demo-data for Masterdata Datavask", key="btn_demo_xledger_v22"):
+            if st.button("📥 Last inn demo-data for Masterdata Datavask", key="btn_demo_xledger_v23"):
                 st.session_state["xl_demo"] = get_demo_xledger_data()
                 st.success("Demo-data for Leverandørregister lastet inn!")
 
@@ -1445,14 +1447,14 @@ STEG 2: NY KORREKT BOKFØRING
 
         with tab2:
             st.subheader("🎯 Case-Quiz & Kompetanseheving for Økonomimedarbeidere")
-            if st.button("🎲 Generer Nytt Sjekk-spørsmål", key="btn_gen_quiz_q_v22"):
+            if st.button("🎲 Generer Nytt Sjekk-spørsmål", key="btn_gen_quiz_q_v23"):
                 st.session_state["quiz_idx"] = (st.session_state.get("quiz_idx", 0) + 1) % len(QUIZ_QUESTIONS)
 
             q_data = QUIZ_QUESTIONS[st.session_state.get("quiz_idx", 0)]
             st.markdown(f"**Spørsmål:** {q_data['Spørsmål']}")
-            user_ans = st.radio("Velg alternativ:", q_data["Alternativer"], key="radio_quiz_v22")
+            user_ans = st.radio("Velg alternativ:", q_data["Alternativer"], key="radio_quiz_v23")
             
-            if st.button("Sjekk Svar", key="btn_check_quiz_v22"):
+            if st.button("Sjekk Svar", key="btn_check_quiz_v23"):
                 if user_ans == q_data["Fasit"]:
                     st.success(f"✅ Riktig! {q_data['Forklaring']}")
                 else:
