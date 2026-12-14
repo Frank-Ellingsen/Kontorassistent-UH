@@ -9,14 +9,6 @@ import urllib.request
 import pandas as pd
 import streamlit as st
 
-# --- STREAMLIT PAGE CONFIG ---
-st.set_page_config(
-    page_title="UiA Økonomi-Assistent v23 — Komplett Kontor-Copilot & Xledger Engine",
-    page_icon="🏛️",
-    layout="wide",
-    initial_sidebar_state="expanded"
-)
-
 # --- IMPORTS FOR VECTOR DB & BM25 ---
 try:
     from sentence_transformers import SentenceTransformer
@@ -51,10 +43,16 @@ except ImportError:
 
 # --- GOOGLE GEMINI & CLAUDE AI INTEGRATION ---
 
-def generate_gemini_chat(prompt, api_key, model="gemini-2.5-flash", host="https://generativelanguage.googleapis.com", system_instruction=None):
+def generate_gemini_chat(prompt, api_key, model="gemini-3.1-flash-lite", host="https://generativelanguage.googleapis.com", system_instruction=None):
     """Kaller Google Gemini REST API (https://generativelanguage.googleapis.com) med API-nøkkel."""
     if not api_key or not api_key.strip():
-        raise ValueError("Vennligst oppgi en gyldig Google Gemini API-nøkkel i sidemenyen.")
+        try:
+            import streamlit as st
+            api_key = st.secrets.get("GEMINI_API_KEY", os.environ.get("GEMINI_API_KEY", ""))
+        except Exception:
+            api_key = os.environ.get("GEMINI_API_KEY", "")
+    if not api_key or not api_key.strip():
+        raise ValueError("Vennligst oppgi en gyldig Google Gemini API-nøkkel i sidemenyen eller i st.secrets / GEMINI_API_KEY.")
         
     clean_model = model.strip()
     if not clean_model.startswith('models/'):
@@ -161,6 +159,10 @@ class SimpleBM25:
     def fit(self, corpus):
         self.documents = corpus
         self.corpus_size = len(corpus)
+        self.doc_len = []
+        self.avg_doc_len = 0
+        self.doc_freqs = []
+        self.idf = {}
         if self.corpus_size == 0:
             return
         
@@ -297,8 +299,11 @@ def extract_text_from_md_txt(filepath):
 
 def load_all_documents(folder_path):
     all_chunks = []
-    files = glob.glob(os.path.join(folder_path, "*"))
-    
+    files = [f for f in glob.glob(os.path.join(folder_path, "*")) if os.path.isfile(f)]
+
+    if not files:
+        return all_chunks
+
     progress_bar = st.progress(0)
     status_text = st.empty()
     
@@ -393,11 +398,11 @@ def build_vector_db(folder_path, db_dir):
     
     client = chromadb.PersistentClient(path=db_dir)
     try:
-        client.delete_collection("statlig_okonomi_v23")
+        client.delete_collection("statlig_okonomi_v30")
     except Exception:
         pass
     
-    collection = client.create_collection("statlig_okonomi_v23", metadata={"hnsw:space": "cosine"})
+    collection = client.create_collection("statlig_okonomi_v30", metadata={"hnsw:space": "cosine"})
     
     documents, metadatas, ids = [], [], []
     
@@ -427,7 +432,7 @@ def build_vector_db(folder_path, db_dir):
             ids=ids[i:i+batch_size]
         )
         
-    st.success(f"Vektor-database v13 bygget! Totalt {len(documents)} presise søkbare segmenter.")
+    st.success(f"Vektor-database v30 bygget! Totalt {len(documents)} presise søkbare segmenter.")
     return collection
 
 
@@ -446,9 +451,8 @@ SYNONYM_MAP = {
     "avstemming": ["avstemming", "balanseavstemming", "bankavstemming", "reskontroavstemming", "uavstemt", "reconciliation", "bestemmelsene 3.3.6"],
     "kontoplan": ["kontoplan", "statens kontoplan", "r-102", "kontoklasse", "arts-konto", "kontoklasser"],
     "xledger": ["xledger", "unit4", "ubw", "systembytte", "ERP-system", "2027", "migrering", "masterdata"],
-    "lønn": ["lønn", "lønnsavstemming", "a-melding", "a07", "a08", "skattetrekk", "arbeidsgiveravgift", "aga", "konto 2700", "konto 2740", "konto 5800", "nav-refusjon", "sykepengerefusjon", "spk", "feriepenger", "srs 25"],
-    "a-melding": ["a-melding", "a07", "a08", "skattetrekk", "arbeidsgiveravgift", "aga", "altinn", "skatteetaten"],
-    "lønn": ["lønn", "lønnsarbeid", "sykepengerefusjon", "nav", "konto 580", "a-melding", "timeliste", "faste og variable ytelser", "srs 25"]
+    "lønn": ["lønn", "lønnsavstemming", "lønnsarbeid", "a-melding", "a07", "a08", "skattetrekk", "arbeidsgiveravgift", "aga", "konto 2700", "konto 2740", "konto 5800", "konto 580", "nav", "nav-refusjon", "sykepengerefusjon", "spk", "feriepenger", "timeliste", "faste og variable ytelser", "srs 25"],
+    "a-melding": ["a-melding", "a07", "a08", "skattetrekk", "arbeidsgiveravgift", "aga", "altinn", "skatteetaten"]
 }
 
 def expand_query(query_text):
@@ -513,6 +517,67 @@ RECONCILIATION_CHECKLIST = [
     {"Konto / Område": "🏥 Sykepengerefusjon NAV (Konto 580)", "Frekvens": "Månedlig", "Krav SRS 25": "Krav sendt NAV avstemmes mot innbetalt refusjon og utbetalt lønn i sykemeldingsperioder.", "Vedlegg": "NAV refusjonsoppstilling og hovedbokskonto 580."}
 ]
 
+
+P2P_WORKFLOW_MATRIS = [
+    {
+        "Fase": "Fase 1: Behov & Avrop",
+        "Aktivitet": "Sjekke om avrop kan skje på eksisterende rammeavtale. Vurdere terskelverdi (200k/500k kr).",
+        "Krav iht. Reglement & UiA-Policy": "Forhåndsgodkjenning fra BDM-forvalter før innkjøpsavtale inngås.",
+        "Ansvarlig": "Bestiller / Enhetsleder"
+    },
+    {
+        "Fase": "Fase 2: Bestilling & Kontrakt",
+        "Aktivitet": "Utsendelse av EHF Ordering eller godkjent innkjøpsordre til leverandør.",
+        "Krav iht. Reglement & UiA-Policy": "Korrekt kontering (konto, prosjekt, delprosjekt) og BDM-sjekk.",
+        "Ansvarlig": "Innkjøper / Bestiller"
+    },
+    {
+        "Fase": "Fase 3: Varemottak",
+        "Aktivitet": "Registrere mottatte varer/tjenester elektronisk i innkjøpssystemet.",
+        "Krav iht. Reglement & UiA-Policy": "Faktisk verifikasjon jf. Bestemmelsene § 2.5 (mottakskontroll).",
+        "Ansvarlig": "Attestant / Varemottaker"
+    },
+    {
+        "Fase": "Fase 4: Fakturamottak (EHF)",
+        "Aktivitet": "Mottak av EHF 3.0 / Peppol BIS Billing i aksesspunkt med automatisk 3-veismatching.",
+        "Krav iht. Reglement & UiA-Policy": "Automatisk matching mot ordre og varemottak. Avvik sperres.",
+        "Ansvarlig": "System / Regnskap"
+    },
+    {
+        "Fase": "Fase 5: Attestasjon & Kontering",
+        "Aktivitet": "Faglig og matematisk kontroll av faktura, MVA-beregning (snudd avregning ved utland) og art.",
+        "Krav iht. Reglement & UiA-Policy": "Attestant bekrefter at leveransen er i samsvar med avtale.",
+        "Ansvarlig": "Attestant (Faglig ansvarlig)"
+    },
+    {
+        "Fase": "Fase 6: BDM-Godkjenning & Utbetaling",
+        "Aktivitet": "Endelig BDM-godkjenning, remittering til bank og bokføring i hovedbok.",
+        "Krav iht. Reglement & UiA-Policy": "To-manns-prinsippet: BDM skal være en annen enn attestant. Egenattestasjon forbudt.",
+        "Ansvarlig": "BDM-forvalter / Regnskap"
+    }
+]
+
+XLEDGER_WORKFLOW_MAP = [
+    {
+        "Prosess": "🛒 P2P & EHF Fakturamatching",
+        "Unit4 (Nåværende)": "Faktura mottas i EHF, godkjennes i UBW workflow, manuell matching mot innkjøpsordre.",
+        "Xledger (2027)": "Helautomatisert 3-veismatching direkte i skyen. Avvik utløser automatisk sperre for utbetaling.",
+        "Kontrollpunkt ved UiA": "Attestant må verifisere varemottak elektronisk før Xledger frigjør fakturaen til BDM-godkjenning."
+    },
+    {
+        "Prosess": "✍️ BDM & Attestasjon (Funksjonsskille)",
+        "Unit4 (Nåværende)": "Fullmakter styres i UBW brukeradministrator. Fare for manuell overstyring ved fravær.",
+        "Xledger (2027)": "Strenge automatiske regeltilpassede BDM-matriser. Egenattestasjonssperre er innebygd i kjernen.",
+        "Kontrollpunkt ved UiA": "Sikre at skriftlig videredelegering fra Universitetsdirektøren lagres i Xledger-rollene."
+    },
+    {
+        "Prosess": "⚖️ Automatisk Balanseavstemming",
+        "Unit4 (Nåværende)": "Manuelle avstemmingsark i Excel mot hovedbok, bank og reskontro.",
+        "Xledger (2027)": "Innebygde avstemmingsdashbord med automatisk kilde-til-hovedbok konsistenssjekk.",
+        "Kontrollpunkt ved UiA": "Månedlig avstemming av kontoklasse 1-8 og R-102 rapportering til DFØ."
+    }
+]
+
 YEAR_SCHEDULE_DATA = [
     {"Frist": "15. desember", "Aktivitet": "Vedtaksbehandling av Internt Budsjett for kommende år i Universitetsstyret", "Ansvarlig": "Universitetsstyret / Økonomidirektør", "Kategori": "Budsjett"},
     {"Frist": "31. desember", "Aktivitet": "Skjæringsdag for påløpte kostnader, timelister, varemottak og valutakurs (Norges Bank)", "Ansvarlig": "Alle enheter / Controller", "Kategori": "Årsavslutning"},
@@ -523,6 +588,68 @@ YEAR_SCHEDULE_DATA = [
     {"Frist": "1. mai / Tertial 1", "Aktivitet": "T1 Tertialrapportering og avviksanalyse mot periodisert budsjett. Revisjonsberetning publiseres.", "Ansvarlig": "Økonomiseksjonen / Styret", "Kategori": "Tertial"},
     {"Frist": "1. september / Tertial 2", "Aktivitet": "T2 Tertialrapportering, revidert årsprognose og gjennomgang av BOA-risikomatrise", "Ansvarlig": "Økonomiseksjonen / Styret", "Kategori": "Tertial"}
 ]
+
+SCHEDULE_DATA = YEAR_SCHEDULE_DATA
+
+
+QUIZ_QUESTIONS = [
+    {
+        "Spørsmål": "En forsker ved UiA har bestilt laboratorieutstyr til kr 450 000 uten forutgående innkjøpsavrop eller attestasjon. Hvilke internkontrollprinsipper har blitt brutt?",
+        "Alternativer": [
+            "Kun MVA-oppgavefristen har blitt brutt.",
+            "To-manns-prinsippet og forutgående BDM-godkjenning jf. Bestemmelsene § 2.5 og Anskaffelsesforskriften.",
+            "SRS 25 om ytelser til ansatte.",
+            "Ingen regler er brutt så lenge leverandøren har sendt EHF-faktura."
+        ],
+        "Fasit": "To-manns-prinsippet og forutgående BDM-godkjenning jf. Bestemmelsene § 2.5 og Anskaffelsesforskriften.",
+        "Forklaring": "Alle innkjøp skal godkjennes av en person med BDM-fullmakt FØR bestillingen foretas, og attestasjon/varemottak skal gjennomføres av en uavhengig attestant (to-manns-prinsippet)."
+    },
+    {
+        "Spørsmål": "Hva er korrekt regnskapsmessig håndtering iht. SRS 3 dersom det avdekkes at en faktura på kr 35 000 ble ført på feil BOA-prosjekt i forrige periode?",
+        "Alternativer": [
+            "Slette bilaget fra databasen før perioden stenges.",
+            "Endre beløpet i hovedboken manuelt uten bilag.",
+            "Opprette et nytt korreksjonsbilag der opprinnelig postering storneres i sin helhet, og ny korrekt bokføring foretas med henvisning til opprinnelig bilagsnummer.",
+            "Føre beløpet mot konto 806 Agio."
+        ],
+        "Fasit": "Opprette et nytt korreksjonsbilag der opprinnelig postering storneres i sin helhet, og ny korrekt bokføring foretas med henvisning til opprinnelig bilagsnummer.",
+        "Forklaring": "Iht. SRS 3 og Statens økonomireglement er det forbudt å slette eller overskrive stengte bokføringer. Feilretting må skje via to-stegs storneringsbilag for å ivareta revisjonssporet."
+    },
+    {
+        "Spørsmål": "Hvordan skal mottatte midler fra EU Horizon Europe regnskapsføres når UiA opptrer som koordinator og skal viderefordele midler til eksterne konsortiepartnere?",
+        "Alternativer": [
+            "Resultatføres i sin helhet som inntekt på konto 340.",
+            "Føres utelukkende i balansen på konto 250 (Gjeld ved tilskuddsforvaltning / gjennomstrømmingsmidler) jf. SRS 10 pkt. 23.",
+            "Kostnadsføres som lønn på konto 5000.",
+            "Bokføres som salg med 25 % utgående MVA."
+        ],
+        "Fasit": "Føres utelukkende i balansen på konto 250 (Gjeld ved tilskuddsforvaltning / gjennomstrømmingsmidler) jf. SRS 10 pkt. 23.",
+        "Forklaring": "Koordinator forvalter partneres midler på vegne av EU. Slike gjennomstrømmingsmidler skal ALDRI resultatføres som UiAs inntekt eller kostnad, men balanseføres på konto 250 til videreutbetaling skjer."
+    },
+    {
+        "Spørsmål": "Hva kjennetegner et BOA-prosjekt som klassifiseres som Oppdragsforskning (SRS 9) sammenlignet med Bidragsforskning (SRS 10)?",
+        "Alternativer": [
+            "Oppdrag mangler ekstern finansiering.",
+            "Ved Oppdrag har finansiøren motytelseskrav (IPR/resultater), det prises til full kostnad inkl. fortjeneste/overhead, og omfattes av merverdiavgiftsreglene.",
+            "Bidragsforskning krever alltid salgs-MVA.",
+            "Det er ingen forskjell regnskapsmessig."
+        ],
+        "Fasit": "Ved Oppdrag har finansiøren motytelseskrav (IPR/resultater), det prises til full kostnad inkl. fortjeneste/overhead, og omfattes av merverdiavgiftsreglene.",
+        "Forklaring": "SRS 9 (Oppdrag) gjelder ytelse mot ytelse på kommersielle vilkår med MVA-plikt, mens SRS 10 (Bidrag) er tilskuddsfinansiert forskning uten kommersiell motytelse til oppdragsgiver."
+    },
+    {
+        "Spørsmål": "Når UiA kjøper en programvarelisens eller konsulenttjeneste fra en leverandør i utlandet (f.eks. USA eller EU), hvordan skal MVA håndteres?",
+        "Alternativer": [
+            "Tjenesten er alltid helt fritatt for MVA.",
+            "UiA må beregne og bokføre 25 % omvendt MVA (snudd avregning / reverse charge) jf. merverdiavgiftsloven § 3-30.",
+            "Leverandøren må fakturere norsk MVA på fakturaen.",
+            "MVA føres som en inntekt på konto 3900."
+        ],
+        "Fasit": "UiA må beregne og bokføre 25 % omvendt MVA (snudd avregning / reverse charge) jf. merverdiavgiftsloven § 3-30.",
+        "Forklaring": "Ved kjøp av fjernleverbare tjenester fra utlandet har kjøper i Norge plikt til å beregne og innberette 25 % omvendt MVA."
+    }
+]
+
 
 KONTOPLAN_DATA = [
     {"Klasse": "1. Eiendeler", "Konto": "104 / 120", "Navn": "Programvare, IKT & Maskiner", "Beskrivelse": "Varige immaterielle/materielle driftsmidler. Aktiveres iht. SRS 10/SRS 17."},
@@ -697,6 +824,14 @@ def generate_reconciliation_word_protocol(account_name, ledger_bal, spec_bal, di
 
 # --- DEMO DATA GENERATORS FOR UX TESTING ---
 
+def calculate_eu_rates(arslonn, timer):
+    """Beregner dagsats (215-dagersregelen), timesats (7,5 t) og refusjonskrav for Horisont Europa."""
+    dagsats = arslonn / 215.0
+    timesats = dagsats / 7.5
+    krav_nok = timer * timesats
+    return dagsats, timesats, krav_nok
+
+
 def get_demo_reconciliation_data():
     df_a = pd.DataFrame({
         "Dato": ["2026-12-01", "2026-12-03", "2026-12-05", "2026-12-10", "2026-12-12"],
@@ -734,29 +869,16 @@ def get_demo_xledger_data():
     return df_master
 
 
-# --- MAIN STREAMLIT GUI (v23 UX ENHANCED) ---
+# --- MAIN STREAMLIT GUI (v30 UX ENHANCED) ---
 
 def main():
-    # Initialize global local-scope variables early to prevent UnboundLocalError
-    collection = None
-    all_chunks_cache = []
+    st.set_page_config(
+        page_title="UiA Økonomi-Assistent v30 — Komplett Kontor-Copilot & Xledger Engine",
+        page_icon="🏛️",
+        layout="wide",
+        initial_sidebar_state="expanded"
+    )
 
-    possible_dirs = ["./data", "./knowledge", r"C:\Users\frank\Desktop\RAG-Statlig virksomhet", "."]
-    default_dir = next((d for d in possible_dirs if os.path.exists(d)), ".")
-    folder_path = default_dir
-    db_dir = os.path.join(folder_path, "chroma_db_index_v23") if os.path.exists(folder_path) else "./chroma_db_index_v23"
-
-    if HAS_VECTOR_LIBS and os.path.exists(db_dir):
-        try:
-            client = chromadb.PersistentClient(path=db_dir)
-            collection = client.get_collection("statlig_okonomi_v23")
-            db_data = collection.get(include=["documents", "metadatas"])
-            all_chunks_cache = [
-                {"id": doc_id, "text": doc_text, "meta": doc_meta}
-                for doc_id, doc_text, doc_meta in zip(db_data["ids"], db_data["documents"], db_data["metadatas"])
-            ]
-        except Exception:
-            pass
     # UiA Custom CSS Styling
     st.markdown("""
     <style>
@@ -792,65 +914,8 @@ def main():
     </style>
     """, unsafe_allow_html=True)
 
-    # Header Banner with Pop-up Chatbot Widget
-    col_banner, col_popup = st.columns([3.2, 1.2])
-    with col_banner:
-        st.markdown("""
-        <div class="uia-header-banner">
-            <h1>🏛️ UiA Kontorassistent v23 — Arbeidsstasjon for Økonomistyring</h1>
-            <p>Universitetet i Agder | P2P, BDM, MVA, Avstemming (§ 3.3.6), Lønn/A-melding, Xledger 2027 & Privat AI</p>
-        </div>
-        """, unsafe_allow_html=True)
-        
-    with col_popup:
-        st.markdown("<div style='margin-top: 10px;'></div>", unsafe_allow_html=True)
-        with st.popover("💬 Pop-up Chatbot Assistent", use_container_width=True, help="Klikk for å åpne flytende AI Chat-bot"):
-            st.markdown("### 💬 Pop-up Chat-Bot Assistent")
-            st.caption("Spør om regnskapsregler, BDM, MVA, lønn, Xledger eller hjelp direkte i kildene.")
-            
-            if "popup_messages" not in st.session_state:
-                st.session_state.popup_messages = [
-                    {"role": "assistant", "content": "Hei! Jeg er din pop-up kontorassistent ved UiA. Hva kan jeg hjelpe deg med i dag?"}
-                ]
-                
-            for msg in st.session_state.popup_messages:
-                st.chat_message(msg["role"]).write(msg["content"])
-                
-            if popup_input := st.chat_input("Skriv spørsmål...", key="popup_chat_input_v23"):
-                st.session_state.popup_messages.append({"role": "user", "content": popup_input})
-                st.chat_message("user").write(popup_input)
-                
-                context_text = ""
-                if collection and all_chunks_cache:
-                    try:
-                        q_vec = get_embedding_model().encode([expand_query(popup_input)]).tolist()
-                        chroma_res = collection.query(
-                            query_embeddings=q_vec,
-                            n_results=3,
-                            include=["documents", "metadatas"]
-                        )
-                        if chroma_res and chroma_res.get("documents"):
-                            docs = chroma_res["documents"][0]
-                            metas = chroma_res["metadatas"][0]
-                            context_text = "\n\n".join([f"Kilde [{m['filename']}, side {m['page']}]:\n{d}" for d, m in zip(docs, metas)])
-                    except Exception:
-                        pass
-                        
-                sys_inst = "Du er en vennlig, presis og hjelpsom kontorassistent ved Universitetet i Agder (UiA). Svar kort, strukturert og faglig forankret."
-                prompt_str = f"Spørsmål: {popup_input}\n\nKontekst fra regelverk (hvis relevant):\n{context_text}\n\nSvar på norsk:"
-                
-                try:
-                    ans = get_ai_response(prompt_str, sys_inst)
-                    if not ans:
-                        ans = "Kunne ikke hente AI-svar. Sjekk at AI-motor (Gemini eller Ollama) har gyldig nøkkel/vert i sidemenyen."
-                except Exception as e:
-                    ans = f"Feil: {e}"
-                    
-                st.session_state.popup_messages.append({"role": "assistant", "content": ans})
-                st.rerun()
-
-    # Sidebar settings & Navigation
-    # 📌 HOVEDMENY & KATEGORIER ØVERST I LEFT SIDEBAR
+    # 1. SIDEBAR SETTINGS & NAVIGATION (READ FIRST)
+    st.session_state.setdefault("main_category_radio_v30", "🏠 Hjem & Dashbord")
     st.sidebar.subheader("📌 Hovedmeny & Kategorier")
     category = st.sidebar.radio(
         "Velg Modulgruppe:",
@@ -861,18 +926,18 @@ def main():
             "⚖️ Periode- & Balanseavstemming",
             "🚀 Fremtid & Kompetanse"
         ],
-        index=0,
-        key="main_category_radio_v23"
+        key="main_category_radio_v30"
     )
 
-    # Useful Verified Links Expander
     with st.sidebar.expander("🔗 Verifiserte Regelverkslenker"):
         st.markdown(f"""
         * 📘 [DFØ Standard Kontoplan (R-102)](https://dfo.no/fagomrader/statsregnskap/standard-kontoplan)
-        * 📕 [DFØ Statlige Regnskapsstandarder (SRS)](https://dfo.no/fagomrader/statsregnskap/statlige-regnskapsstandarder-srs)
-        * ⚖️ [Lovdata: Statens Økonomireglement](https://lovdata.no/dokument/INS/forskrift/2003-12-12-1663)
+        * 📕 [DFØ Statlige Regnskapsstandarder (SRS)](https://dfo.no/fagomrader/statsregnskap/statlige-regnskapsstandarder)
+        * ⚖️ [Lovdata: Statens Økonomireglement](https://lovdata.no/dokument/DEL/forskrift/2003-12-12-1663)
+        * 🏛️ [DFØ: Statlig Økonomistyring & Bestemmelsene](https://dfo.no/fagomrader/statsregnskap/regelverk-okonomistyring-i-staten)
         * 🛒 [Lovdata: Anskaffelsesforskriften](https://lovdata.no/dokument/SF/forskrift/2016-08-12-974)
-        * 🏛️ [Altinn: A-Melding & Skatt](https://www.altinn.no/skjemaoversikt/skatteetaten/a-melding/)
+        * 📄 [Skatteetaten: A-Meldingen Portal](https://www.skatteetaten.no/bedrift-og-organisasjon/arbeidsgiver/a-meldingen/)
+        * 🏛️ [Altinn: A-Melding Skjemaoversikt](https://www.altinn.no/skjemaoversikt/skatteetaten/a-melding/)
         * 🦙 [Lokal Ollama API Service](http://localhost:11434)
         """)
     st.sidebar.markdown("---")
@@ -881,19 +946,18 @@ def main():
     
     possible_dirs = ["./data", "./knowledge", r"C:\Users\frank\Desktop\RAG-Statlig virksomhet", "."]
     default_dir = next((d for d in possible_dirs if os.path.exists(d)), ".")
-    folder_path = st.sidebar.text_input("Mappe-sti (Directory):", value=default_dir, key="key_sidebar_folder_path_v23")
-    db_dir = os.path.join(folder_path, "chroma_db_index_v23") if os.path.exists(folder_path) else "./chroma_db_index_v23"
+    folder_path = st.sidebar.text_input("Mappe-sti (Directory):", value=default_dir, key="key_sidebar_folder_path_v30")
+    db_dir = os.path.join(folder_path, "chroma_db_index_v30") if os.path.exists(folder_path) else "./chroma_db_index_v30"
     
-    # Simple vs Expert mode toggle
     st.sidebar.markdown("---")
-    view_mode = st.sidebar.radio("Visningsmodus:", ["🟢 Enkel (Standard)", "🛠️ Ekspertmodus"], key="radio_view_mode_v23")
+    view_mode = st.sidebar.radio("Visningsmodus:", ["🟢 Enkel (Standard)", "🛠️ Ekspertmodus"], key="radio_view_mode_v30")
     is_expert = (view_mode == "🛠️ Ekspertmodus")
 
     if is_expert:
-        top_k = st.sidebar.slider("Antall treff (Top K):", min_value=1, max_value=15, value=5, key="key_sidebar_top_k_v23")
-        alpha = st.sidebar.slider("Vektordensitet (Vektor vs BM25):", min_value=0.0, max_value=1.0, value=0.6, step=0.1, key="key_sidebar_alpha_slider_v23")
-        enable_expansion = st.sidebar.checkbox("Aktiver Norsk Synonym-utvidelse", value=True, key="key_sidebar_enable_expansion_chk_v23")
-        use_reranker = st.sidebar.checkbox("Aktiver LLM Re-ranking (Ollama qwen2.5-coder:1.5b)", value=True, key="chk_use_reranker_v23")
+        top_k = st.sidebar.slider("Antall treff (Top K):", min_value=1, max_value=15, value=5, key="key_sidebar_top_k_v30")
+        alpha = st.sidebar.slider("Vektordensitet (Vektor vs BM25):", min_value=0.0, max_value=1.0, value=0.6, step=0.1, key="key_sidebar_alpha_slider_v30")
+        enable_expansion = st.sidebar.checkbox("Aktiver Norsk Synonym-utvidelse", value=True, key="key_sidebar_enable_expansion_chk_v30")
+        use_reranker = st.sidebar.checkbox("Aktiver LLM Re-ranking (Ollama qwen2.5-coder:1.5b)", value=True, key="chk_use_reranker_v30")
     else:
         top_k = 5
         alpha = 0.6
@@ -906,15 +970,22 @@ def main():
         "Velg AI-Motor:",
         ["🦙 Ollama (Lokal, 100% Privat)", "✨ Google Gemini (Sky-API)", "🌐 OpenAI (Sky-API)", "🧠 Anthropic Claude (Sky-API)", "❌ Kun Kildeutdrag (Ingen AI)"],
         index=0,
-        key="radio_ai_provider_v23"
+        key="radio_ai_provider_v30"
     )
 
     ollama_model = "llama3.1:latest"
     ollama_host = "http://localhost:11434"
     openai_key = ""
     openai_model = "gpt-4o-mini"
-    gemini_key = ""
-    gemini_model = "gemini-2.5-flash"
+    
+    secret_gemini_key = ""
+    try:
+        secret_gemini_key = st.secrets.get("GEMINI_API_KEY", os.environ.get("GEMINI_API_KEY", ""))
+    except Exception:
+        secret_gemini_key = os.environ.get("GEMINI_API_KEY", "")
+
+    gemini_key = secret_gemini_key
+    gemini_model = "gemini-3.1-flash-lite"
     claude_key = ""
     claude_model = "claude-3-5-sonnet-20241022"
 
@@ -922,11 +993,13 @@ def main():
         ollama_model = st.sidebar.selectbox(
             "Velg Ollama-modell:",
             ["llama3.1:latest", "qwen2.5:7b", "qwen2.5-coder:1.5b"],
-            key="select_ollama_model_v23"
+            key="select_ollama_model_v30"
         )
-        ollama_host = st.sidebar.text_input("Ollama URL:", value="http://localhost:11434", key="input_ollama_host_v23")
+        ollama_host = st.sidebar.text_input("Ollama URL:", value="http://localhost:11434", key="input_ollama_host_v30")
     elif ai_provider == "✨ Google Gemini (Sky-API)":
-        gemini_key = st.sidebar.text_input("Google Gemini API Key:", type="password", key="key_sidebar_gemini_key_input_v23", help="Hent API-nøkkel fra Google AI Studio (aistudio.google.com) eller oppgi ${{ secrets.GEMINI_API_KEY }}")
+        gemini_key = st.sidebar.text_input("Google Gemini API Key:", value=secret_gemini_key, type="password", key="key_sidebar_gemini_key_input_v30", help="Hent API-nøkkel fra Google AI Studio (aistudio.google.com) eller st.secrets")
+        if not gemini_key.strip():
+            st.sidebar.warning("⚠️ Mangler Gemini API-nøkkel. Oppgi nøkkel over eller konfigurer `GEMINI_API_KEY` i `st.secrets`.")
         gemini_model_choice = st.sidebar.selectbox(
             "Velg Gemini-modell:",
             [
@@ -938,26 +1011,25 @@ def main():
                 "Annen (skriv under)"
             ],
             index=0,
-            key="select_gemini_model_v23"
+            key="select_gemini_model_v30"
         )
         if gemini_model_choice in ["Gemini Flash Lite (Lav kostnad)", "gemini-3.1-flash-lite"]:
             gemini_model = "gemini-3.1-flash-lite"
         elif gemini_model_choice == "Annen (skriv under)":
-            gemini_model = st.sidebar.text_input("Egendefinert Gemini modellnavn:", value="gemini-3.1-flash-lite", key="input_custom_gemini_model_v23")
+            gemini_model = st.sidebar.text_input("Egendefinert Gemini modellnavn:", value="gemini-3.1-flash-lite", key="input_custom_gemini_model_v30")
         else:
             gemini_model = gemini_model_choice
     elif ai_provider == "🌐 OpenAI (Sky-API)":
-        openai_key = st.sidebar.text_input("OpenAI API Key:", type="password", key="key_sidebar_openai_key_input_v23")
-        openai_model = st.sidebar.selectbox("Velg OpenAI-modell:", ["gpt-4o-mini", "gpt-4o", "gpt-3.5-turbo"], key="select_openai_model_v23")
+        openai_key = st.sidebar.text_input("OpenAI API Key:", type="password", key="key_sidebar_openai_key_input_v30")
+        openai_model = st.sidebar.selectbox("Velg OpenAI-modell:", ["gpt-4o-mini", "gpt-4o", "gpt-3.5-turbo"], key="select_openai_model_v30")
     elif ai_provider == "🧠 Anthropic Claude (Sky-API)":
-        claude_key = st.sidebar.text_input("Anthropic Claude API Key:", type="password", key="key_sidebar_claude_key_input_v23")
-        claude_model = st.sidebar.selectbox("Velg Claude-modell:", ["claude-3-5-sonnet-20241022", "claude-3-5-haiku-20241022", "claude-3-haiku-20240307"], key="select_claude_model_v23")
+        claude_key = st.sidebar.text_input("Anthropic Claude API Key:", type="password", key="key_sidebar_claude_key_input_v30")
+        claude_model = st.sidebar.selectbox("Velg Claude-modell:", ["claude-3-5-sonnet-20241022", "claude-3-5-haiku-20241022", "claude-3-haiku-20240307"], key="select_claude_model_v30")
 
-    # Vector DB status check
     st.sidebar.markdown("---")
-    if st.sidebar.button("🔄 Re-indekser Vektor-DB v23", key="key_sidebar_rebuild_db_btn_v23"):
+    if st.sidebar.button("🔄 Re-indekser Vektor-DB v30", key="key_sidebar_rebuild_db_btn_v30"):
         if os.path.exists(folder_path):
-            with st.spinner("Bygger ny vektordatabase (v23)..."):
+            with st.spinner("Bygger ny vektordatabase (v30)..."):
                 build_vector_db(folder_path, db_dir)
         else:
             st.sidebar.error(f"Finner ikke mappen: {folder_path}")
@@ -968,8 +1040,8 @@ def main():
     if HAS_VECTOR_LIBS and os.path.exists(db_dir):
         try:
             client = chromadb.PersistentClient(path=db_dir)
-            collection = client.get_collection("statlig_okonomi_v23")
-            st.sidebar.success(f"🟢 Vektor-DB v23 Aktiv ({collection.count()} segmenter)")
+            collection = client.get_collection("statlig_okonomi_v30")
+            st.sidebar.success(f"🟢 Vektor-DB v30 Aktiv ({collection.count()} segmenter)")
             
             db_data = collection.get(include=["documents", "metadatas"])
             all_chunks_cache = [
@@ -977,16 +1049,14 @@ def main():
                 for doc_id, doc_text, doc_meta in zip(db_data["ids"], db_data["documents"], db_data["metadatas"])
             ]
         except Exception:
-            st.sidebar.warning("🟡 Vektor-DB v23 ikke bygget ennå.")
+            st.sidebar.warning("🟡 Vektor-DB v30 ikke bygget ennå.")
 
     file_filter = "Alle dokumenter"
     if is_expert and all_chunks_cache:
         available_files = sorted(list(set(item["meta"]["filename"] for item in all_chunks_cache)))
-        file_filter = st.sidebar.selectbox("Filtrer kildedokument:", ["Alle dokumenter"] + available_files, key="key_sidebar_file_filter_select_v23")
+        file_filter = st.sidebar.selectbox("Filtrer kildedokument:", ["Alle dokumenter"] + available_files, key="key_sidebar_file_filter_select_v30")
 
-
-
-    # Helper functions for AI and Rerank
+    # 2. HELPER FUNCTIONS (DEFINED BEFORE POP-UP WIDGET AND MAIN CONTENT!)
     def get_ai_response(prompt_text, system_instruction_text=""):
         if ai_provider == "🦙 Ollama (Lokal, 100% Privat)":
             return generate_ollama_chat(
@@ -996,9 +1066,10 @@ def main():
                 system_instruction=system_instruction_text
             )
         elif ai_provider == "✨ Google Gemini (Sky-API)":
+            active_key = gemini_key or secret_gemini_key
             return generate_gemini_chat(
                 prompt=prompt_text,
-                api_key=gemini_key,
+                api_key=active_key,
                 model=gemini_model,
                 system_instruction=system_instruction_text
             )
@@ -1011,7 +1082,7 @@ def main():
             if system_instruction_text:
                 msgs.append({"role": "system", "content": system_instruction_text})
             msgs.append({"role": "user", "content": prompt_text})
-            res = client_ai.chat.completions.create(model=openai_model if 'openai_model' in locals() else "gpt-4o-mini", messages=msgs)
+            res = client_ai.chat.completions.create(model=openai_model, messages=msgs)
             return res.choices[0].message.content
         elif ai_provider == "🧠 Anthropic Claude (Sky-API)":
             return generate_claude_chat(
@@ -1044,10 +1115,64 @@ def main():
         reranked.sort(key=lambda x: x["score"], reverse=True)
         return reranked
 
+    # 3. HEADER BANNER WITH POP-UP CHATBOT WIDGET (CAN NOW SAFELY CALL get_ai_response!)
+    col_banner, col_popup = st.columns([3.2, 1.2])
+    with col_banner:
+        st.markdown("""
+        <div class="uia-header-banner">
+            <h1>🏛️ UiA Kontorassistent v30 — Arbeidsstasjon for Økonomistyring</h1>
+            <p>Universitetet i Agder | P2P, BDM, MVA, Avstemming (§ 3.3.6), Lønn/A-melding, Xledger 2027 & Privat AI</p>
+        </div>
+        """, unsafe_allow_html=True)
+        
+    with col_popup:
+        st.markdown("<div style='margin-top: 10px;'></div>", unsafe_allow_html=True)
+        with st.popover("💬 Pop-up Chatbot Assistent", width="stretch", help="Klikk for å åpne flytende AI Chat-bot"):
+            st.markdown("### 💬 Pop-up Chat-Bot Assistent")
+            st.caption("Spør om regnskapsregler, BDM, MVA, lønn, Xledger eller hjelp direkte i kildene.")
+            
+            if "popup_messages" not in st.session_state:
+                st.session_state.popup_messages = [
+                    {"role": "assistant", "content": "Hei! Jeg er din pop-up kontorassistent ved UiA. Hva kan jeg hjelpe deg med i dag?"}
+                ]
+                
+            for msg in st.session_state.popup_messages:
+                st.chat_message(msg["role"]).write(msg["content"])
+                
+            if popup_input := st.chat_input("Skriv spørsmål...", key="popup_chat_input_v30"):
+                st.session_state.popup_messages.append({"role": "user", "content": popup_input})
+                st.chat_message("user").write(popup_input)
+                
+                context_text = ""
+                if collection and all_chunks_cache:
+                    try:
+                        q_vec = get_embedding_model().encode([expand_query(popup_input)]).tolist()
+                        chroma_res = collection.query(
+                            query_embeddings=q_vec,
+                            n_results=3,
+                            include=["documents", "metadatas"]
+                        )
+                        if chroma_res and chroma_res.get("documents"):
+                            docs = chroma_res["documents"][0]
+                            metas = chroma_res["metadatas"][0]
+                            context_text = "\n\n".join([f"Kilde [{m['filename']}, side {m['page']}]:\n{d}" for d, m in zip(docs, metas)])
+                    except Exception:
+                        pass
+                        
+                sys_inst = "Du er en vennlig, presis og hjelpsom kontorassistent ved Universitetet i Agder (UiA). Svar kort, strukturert og faglig forankret."
+                prompt_str = f"Spørsmål: {popup_input}\n\nKontekst fra regelverk (hvis relevant):\n{context_text}\n\nSvar på norsk:"
+                
+                try:
+                    ans = get_ai_response(prompt_str, sys_inst)
+                    if not ans:
+                        ans = "Kunne ikke hente AI-svar. Sjekk at AI-motor (Gemini eller Ollama) har gyldig nøkkel/vert i sidemenyen."
+                except Exception as e:
+                    ans = f"Feil: {e}"
+                    
+                st.session_state.popup_messages.append({"role": "assistant", "content": ans})
+                st.rerun()
 
-    # =========================================================================
-    # CATEGORY 1: 🏠 HJEM & DASHBORD
-    # =========================================================================
+
     if category == "🏠 Hjem & Dashbord":
         st.subheader("👋 Velkommen til UiA Økonomi Kontor-Copilot")
         st.markdown("Din integrerte digitalassistent for **statlig økonomistyring**, **P2P-fakturakontroll**, **balanseavstemming (§ 3.3.6)**, **A-melding/lønn**, **Xledger-migrering** og **lokal privat AI**.")
@@ -1055,14 +1180,21 @@ def main():
         st.markdown("### ⚡ Snarveier til Daglige Oppgaver")
         c1, c2, c3, c4 = st.columns(4)
         
+        def set_nav_category(cat_name):
+            st.session_state["main_category_radio_v30"] = cat_name
+
         with c1:
-            st.info("🔍 **RAG Regnskapssøk**: Søk i UiAs håndbøker, SRS-standarder og Statens kontoplan.")
+            st.markdown('<div class="uia-card"><b>🔍 RAG Regnskapssøk</b><br><small>Søk i UiAs håndbøker, SRS-standarder og Statens kontoplan.</small></div>', unsafe_allow_html=True)
+            st.button("🚀 Åpne Regnskapssøk", key="btn_shortcut_rag_v30", width="stretch", on_click=set_nav_category, args=("🔍 Oppslag & Veiledning",))
         with c2:
-            st.info("💸 **A-Melding & Lønn**: Avstem skattetrekk, AGA og NAV-sykepengerefusjon.")
+            st.markdown('<div class="uia-card"><b>💸 A-Melding & Lønn</b><br><small>Avstem skattetrekk, AGA og NAV-sykepengerefusjon.</small></div>', unsafe_allow_html=True)
+            st.button("🚀 Åpne Lønnsmodul", key="btn_shortcut_payroll_v30", width="stretch", on_click=set_nav_category, args=("⚙️ Daglig Drift & Kontroll",))
         with c3:
-            st.info("🧾 **MVA & Korreksjon**: Kalkuler omvendt MVA og generer storneringsbilag.")
+            st.markdown('<div class="uia-card"><b>🧾 MVA & Korreksjon</b><br><small>Kalkuler omvendt MVA og generer storneringsbilag.</small></div>', unsafe_allow_html=True)
+            st.button("🚀 Åpne MVA & Bilag", key="btn_shortcut_mva_v30", width="stretch", on_click=set_nav_category, args=("⚙️ Daglig Drift & Kontroll",))
         with c4:
-            st.info("✉️ **Fakultetstøtte**: Lag kildeforankret svar-epost til forskere.")
+            st.markdown('<div class="uia-card"><b>✉️ Fakultetstøtte</b><br><small>Lag kildeforankret svar-epost til forskere.</small></div>', unsafe_allow_html=True)
+            st.button("🚀 Åpne E-postgenerator", key="btn_shortcut_email_v30", width="stretch", on_click=set_nav_category, args=("🔍 Oppslag & Veiledning",))
 
         st.markdown("---")
         st.markdown("### 📊 Status over System & Databaser")
@@ -1092,29 +1224,57 @@ def main():
 
         with tab1:
             st.subheader("⚡ Hurtigsjekk & Rutineoppslag for Økonomimedarbeidere ved UiA")
-            col1, col2, col3, col4, col5 = st.columns(5)
-            
-            quick_query = None
-            with col1:
-                if st.button("🛒 P2P & Terskelverdier", key="btn_p2p_v23"):
-                    quick_query = "Hva er terskelverdiene og reglene for innkjøp og avrop på rammeavtaler ved UiA?"
-            with col2:
-                if st.button("✍️ BDM & Attestasjon", key="btn_bdm_v23"):
-                    quick_query = "Hva stilles det av krav til BDM, attestasjon og to-manns-prinsippet ved utbetalinger?"
-            with col3:
-                if st.button("📊 SRS 9 vs SRS 10", key="btn_srs_v23"):
-                    quick_query = "Hva er forskjellen på Oppdragsforskning SRS 9 og Bidragsforskning SRS 10, samt gjennomstrømmingsmidler?"
-            with col4:
-                if st.button("🧾 MVA & Korreksjon", key="btn_mva_quick_v23"):
-                    quick_query = "Hva gjelder for MVA på oppdrag kontra bidrag, MVA-snudd avregning på utlandskjøp, og stornering av feilført bilag iht. SRS 3?"
-            with col5:
-                if st.button("💸 Lønn & NAV-Refusjon", key="btn_payroll_quick_v23"):
-                    quick_query = "Hvilke oppgaver inngår i lønnsarbeid, timelister i EU-prosjekter, A-melding og avstemming av sykepengerefusjon fra NAV på konto 580?"
+            st.session_state.setdefault("key_main_search_query_input_v30", "")
 
-            default_search = quick_query if quick_query else ""
+            def set_search_query(text):
+                st.session_state["key_main_search_query_input_v30"] = text
+
+            def apply_preset_query():
+                sel = st.session_state.get("select_preset_query_v30", "")
+                if sel and sel != "-- Velg forhåndsspørsmål eller skriv eget under --":
+                    st.session_state["key_main_search_query_input_v30"] = sel.split(": ", 1)[1] if ": " in sel else sel
+
+            col1, col2, col3, col4, col5 = st.columns(5)
+
+            with col1:
+                st.button(
+                    "🛒 P2P & Terskelverdier",
+                    key="btn_p2p_v30",
+                    on_click=set_search_query,
+                    args=("Hva er terskelverdiene og reglene for innkjøp og avrop på rammeavtaler ved UiA?",),
+                )
+            with col2:
+                st.button(
+                    "✍️ BDM & Attestasjon",
+                    key="btn_bdm_v30",
+                    on_click=set_search_query,
+                    args=("Hva stilles det av krav til BDM, attestasjon og to-manns-prinsippet ved utbetalinger?",),
+                )
+            with col3:
+                st.button(
+                    "📊 SRS 9 vs SRS 10",
+                    key="btn_srs_v30",
+                    on_click=set_search_query,
+                    args=("Hva er forskjellen på Oppdragsforskning SRS 9 og Bidragsforskning SRS 10, samt gjennomstrømmingsmidler?",),
+                )
+            with col4:
+                st.button(
+                    "🧾 MVA & Korreksjon",
+                    key="btn_mva_quick_v30",
+                    on_click=set_search_query,
+                    args=("Hva gjelder for MVA på oppdrag kontra bidrag, MVA-snudd avregning på utlandskjøp, og stornering av feilført bilag iht. SRS 3?",),
+                )
+            with col5:
+                st.button(
+                    "💸 Lønn & NAV-Refusjon",
+                    key="btn_payroll_quick_v30",
+                    on_click=set_search_query,
+                    args=("Hvilke oppgaver inngår i lønnsarbeid, timelister i EU-prosjekter, A-melding og avstemming av sykepengerefusjon fra NAV på konto 580?",),
+                )
+
             st.markdown("---")
             st.markdown("### 💡 Velg et Forhåndsdefinert Spørsmål per Tema:")
-            
+
             preset_options = [
                 "-- Velg forhåndsspørsmål eller skriv eget under --",
                 "🛒 P2P: Hva er terskelverdiene og reglene for innkjøp og avrop på rammeavtaler ved UiA?",
@@ -1124,26 +1284,25 @@ def main():
                 "✍️ BDM: Hvilke krav stilles til kontroll ved endring av leverandørers bankkontonummer (masterdata)?",
                 "📊 SRS: Hva er forskjellen på Oppdragsforskning SRS 9 og Bidragsforskning SRS 10, samt gjennomstrømmingsmidler?",
                 "📊 SRS: Hvordan skal forventet framtidig kontraktstap på et BOA-prosjekt bokføres iht. SRS 3 (Konto 786)?",
-                "Receipt MVA: Hva gjelder for MVA på oppdrag kontra bidrag, MVA-snudd avregning på utlandskjøp, og stornering av feilført bilag iht. SRS 3?",
-                "Receipt MVA: Hvordan skal en feilpostert faktura korrigeres og storneres i to steg uten å slette bilaget?",
-                "Money Lønn: Hvilke oppgaver inngår i lønnsarbeid, timelister i EU-prosjekter, A-melding og avstemming av sykepengerefusjon fra NAV på konto 580?",
-                "Money Lønn: Hvordan avstemmes skattetrekk (konto 2700) og AGA (konto 2740) mot A-meldingen (A07/A08)?",
-                "Refresh Xledger: Hvilke endringer skjer i BDM, P2P og balanseavstemming ved overgang fra Unit4 til Xledger i 2027?"
+                "🧾 MVA: Hva gjelder for MVA på oppdrag kontra bidrag, MVA-snudd avregning på utlandskjøp, og stornering av feilført bilag iht. SRS 3?",
+                "🧾 MVA: Hvordan skal en feilpostert faktura korrigeres og storneres i to steg uten å slette bilaget?",
+                "💸 Lønn: Hvilke oppgaver inngår i lønnsarbeid, timelister i EU-prosjekter, A-melding og avstemming av sykepengerefusjon fra NAV på konto 580?",
+                "💸 Lønn: Hvordan avstemmes skattetrekk (konto 2700) og AGA (konto 2740) mot A-meldingen (A07/A08)?",
+                "🔄 Xledger: Hvilke endringer skjer i BDM, P2P og balanseavstemming ved overgang fra Unit4 til Xledger i 2027?"
             ]
-            
-            selected_preset = st.selectbox("Velg forhåndsdefinert problemstilling:", preset_options, key="select_preset_query_v23")
-            
-            if selected_preset != "-- Velg forhåndsspørsmål eller skriv eget under --":
-                preset_text = selected_preset.split(": ", 1)[1] if ": " in selected_preset else selected_preset
-                default_search = preset_text
-            else:
-                default_search = quick_query if quick_query else ""
-                
-            query = st.text_input("🔍 Søk i regelverk og håndbøker (eller rediger spørsmålet over):", value=default_search, key="key_main_search_query_input_v23")
-            
+
+            st.selectbox(
+                "Velg forhåndsdefinert problemstilling:",
+                preset_options,
+                key="select_preset_query_v30",
+                on_change=apply_preset_query,
+            )
+
+            query = st.text_input("🔍 Søk i regelverk og håndbøker (eller rediger spørsmålet over):", key="key_main_search_query_input_v30")
+
             if query:
                 if collection is None or not all_chunks_cache:
-                    st.warning("Vektor-databasen v23 er ikke klar. Bygg den fra sidemenyen.")
+                    st.warning("Vektor-databasen v30 er ikke klar. Bygg den fra sidemenyen.")
                 else:
                     with st.spinner("Kjører presist hybrid-søk..."):
                         search_query = expand_query(query) if enable_expansion else query
@@ -1232,16 +1391,16 @@ Svar på norsk. Vær strukturert, praktisk og oppgi eksplisitte kildehenvisninge
                                     data=word_bytes,
                                     file_name=f"UiA_Oppslag_{re.sub(r'[^a-zA-Z0-9]', '_', query[:20])}.docx",
                                     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                    key="btn_dl_word_v23"
+                                    key="btn_dl_word_v30"
                                 )
                         with exp_col2:
                             if excel_bytes:
                                 st.download_button(
-                                    label="📊 Last ned Excel-data (.xlsx)",
+                                    label="📊 Last ned Excel-kildeliste (.xlsx)",
                                     data=excel_bytes,
                                     file_name=f"UiA_RAG_Treff_{re.sub(r'[^a-zA-Z0-9]', '_', query[:20])}.xlsx",
                                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                    key="btn_dl_excel_v23"
+                                    key="btn_dl_excel_v30"
                                 )
 
                         st.markdown("---")
@@ -1260,13 +1419,13 @@ Svar på norsk. Vær strukturert, praktisk og oppgi eksplisitte kildehenvisninge
             st.subheader("📑 Statens Standard Kontoplan (R-102) — Oversikt for UH-sektoren")
             df_kp = pd.DataFrame(KONTOPLAN_DATA)
             klasser_list = ["Alle kontoklasser (1-8)"] + sorted(list(df_kp["Klasse"].unique()))
-            selected_klasse = st.selectbox("Filtrer på kontoklasse:", klasser_list, key="select_kontoklasse_filter_v23")
+            selected_klasse = st.selectbox("Filtrer på kontoklasse:", klasser_list, key="select_kontoklasse_filter_v30")
             
             if selected_klasse != "Alle kontoklasser (1-8)":
                 df_display = df_kp[df_kp["Klasse"] == selected_klasse]
             else:
                 df_display = df_kp
-            st.dataframe(df_display, use_container_width=True, hide_index=True)
+            st.dataframe(df_display, width="stretch", hide_index=True)
 
         with tab3:
             st.subheader("✉️ Generer Kilde-forankret Svar-epost til Ansatte og Forskere ved UiA")
@@ -1282,13 +1441,13 @@ Svar på norsk. Vær strukturert, praktisk og oppgi eksplisitte kildehenvisninge
                     "💸 Lønn / A-melding & NAV-refusjon",
                     "🔄 Xledger Overgang (Informasjon om nye rutiner i 2027)"
                 ],
-                key="select_email_scenario_v23"
+                key="select_email_scenario_v30"
             )
 
-            researcher_name = st.text_input("Mottakers navn / tittel:", value="Kjære forsker / kollega", key="input_researcher_name_v23")
-            custom_question = st.text_area("Spørsmål eller fritekst:", placeholder="f.eks.: 'Hvorfor må jeg betale MVA på min konsulentavtale fra utlandet?'", key="input_custom_email_q_v23")
+            researcher_name = st.text_input("Mottakers navn / tittel:", value="Kjære forsker / kollega", key="input_researcher_name_v30")
+            custom_question = st.text_area("Spørsmål eller fritekst:", placeholder="f.eks.: 'Hvorfor må jeg betale MVA på min konsulentavtale fra utlandet?'", key="input_custom_email_q_v30")
 
-            if st.button("✉️ Generer Svar-E-post", key="btn_generate_email_v23"):
+            if st.button("✉️ Generer Svar-E-post", key="btn_generate_email_v30"):
                 if not collection or not all_chunks_cache:
                     st.warning("Vektor-databasen er ikke klar.")
                 else:
@@ -1308,7 +1467,7 @@ Svar på norsk. Vær strukturert, praktisk og oppgi eksplisitte kildehenvisninge
                                 user_prompt = f"Mottaker: {researcher_name}\nScenario/Spørsmål: {search_prompt}\n\nKildegrunnlag:\n{context_email}\n\nSkriv e-postutkastet på norsk:"
                                 email_draft = get_ai_response(user_prompt, sys_inst)
                                 st.subheader("📧 Generert E-postutkast")
-                                st.text_area("E-postutkast:", value=email_draft, height=350, key="txt_area_email_result_v23")
+                                st.text_area("E-postutkast:", value=email_draft, height=350, key="txt_area_email_result_v30")
                             except Exception as e:
                                 st.error(f"Kunne ikke generere e-post: {e}")
 
@@ -1322,7 +1481,7 @@ Svar på norsk. Vær strukturert, praktisk og oppgi eksplisitte kildehenvisninge
         with tab1:
             st.subheader("🛒 P2P (Bestilling til betaling), EHF & PEPPOL Internkontroll")
             st.markdown("### 📊 P2P Internkontrollmatrise (Fase 1 - 6)")
-            st.dataframe(pd.DataFrame(P2P_WORKFLOW_MATRIS), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(P2P_WORKFLOW_MATRIS), width="stretch", hide_index=True)
 
         with tab2:
             st.subheader("🧾 Fakturakontroll, MVA-regler & Bilagskorreksjon (SRS 3)")
@@ -1336,12 +1495,12 @@ Svar på norsk. Vær strukturert, praktisk og oppgi eksplisitte kildehenvisninge
                 """)
             with mva_t2:
                 st.markdown("#### 🧮 MVA & Storneringskalkulator")
-                feil_belop = st.number_input("Feilført beløp (kr):", value=45000.0, step=1000.0, key="num_feil_belop_v23")
-                feil_konto = st.text_input("Feilaktig konto/prosjekt:", value="Konto 6700 / Prosjekt 10045", key="txt_feil_konto_v23")
-                korrekt_konto = st.text_input("Korrekt konto/prosjekt:", value="Konto 6700 / Prosjekt 10099", key="txt_korrekt_konto_v23")
-                orig_bilagsnr = st.text_input("Opprinnelig Bilagsnummer:", value="BILAG-2026-8841", key="txt_orig_bilagsnr_v23")
+                feil_belop = st.number_input("Feilført beløp (kr):", value=45000.0, step=1000.0, key="num_feil_belop_v30")
+                feil_konto = st.text_input("Feilaktig konto/prosjekt:", value="Konto 6700 / Prosjekt 10045", key="txt_feil_konto_v30")
+                korrekt_konto = st.text_input("Korrekt konto/prosjekt:", value="Konto 6700 / Prosjekt 10099", key="txt_korrekt_konto_v30")
+                orig_bilagsnr = st.text_input("Opprinnelig Bilagsnummer:", value="BILAG-2026-8841", key="txt_orig_bilagsnr_v30")
 
-                if st.button("📋 Generer Storneringsforslag", key="btn_stornering_v23"):
+                if st.button("📋 Generer Storneringsforslag", key="btn_stornering_v30"):
                     st.code(f"""
 STEG 1: STORNERING (Reverser opprinnelig føring på {orig_bilagsnr})
   Kredit: {feil_konto}  | kr {feil_belop:,.2f}
@@ -1355,20 +1514,20 @@ STEG 2: NY KORREKT BOKFØRING
         with tab3:
             st.subheader("💸 Lønnsavstemming, A-Melding & NAV Refusjoner (SRS 25)")
             st.markdown("### 📋 Lønnsavstemmingssjekkliste (SRS 25 & § 3.3.6)")
-            st.dataframe(pd.DataFrame(PAYROLL_CHECKLIST), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(PAYROLL_CHECKLIST), width="stretch", hide_index=True)
 
             st.markdown("---")
             st.markdown("### 📊 A-Melding vs. Hovedbok Sammenligner")
             
-            if st.button("📥 Last inn demo-data for Lønnsavstemming", key="btn_demo_payroll_v23"):
+            if st.button("📥 Last inn demo-data for Lønnsavstemming", key="btn_demo_payroll_v30"):
                 df_hb_demo, df_altinn_demo = get_demo_payroll_data()
                 st.session_state["demo_hb"] = df_hb_demo
                 st.session_state["demo_altinn"] = df_altinn_demo
                 st.success("Demo-data for Lønnsavstemming lastet inn!")
 
             if "demo_hb" in st.session_state:
-                st.dataframe(st.session_state["demo_hb"], use_container_width=True)
-                st.dataframe(st.session_state["demo_altinn"], use_container_width=True)
+                st.dataframe(st.session_state["demo_hb"], width="stretch")
+                st.dataframe(st.session_state["demo_altinn"], width="stretch")
 
 
     # =========================================================================
@@ -1381,7 +1540,7 @@ STEG 2: NY KORREKT BOKFØRING
             st.subheader("⚖️ Balanseavstemming (§ 3.3.6) & Reconciliation Engine")
             st.markdown("### 📊 Sammenlign To Filer (Hovedbok vs. Bank / Reskontro)")
 
-            if st.button("📥 Last inn demo-data (Hovedbok vs. Bank)", key="btn_demo_rec_v23"):
+            if st.button("📥 Last inn demo-data (Hovedbok vs. Bank)", key="btn_demo_rec_v30"):
                 df_a_demo, df_b_demo = get_demo_reconciliation_data()
                 st.session_state["rec_a"] = df_a_demo
                 st.session_state["rec_b"] = df_b_demo
@@ -1390,8 +1549,8 @@ STEG 2: NY KORREKT BOKFØRING
             if "rec_a" in st.session_state and "rec_b" in st.session_state:
                 df_a = st.session_state["rec_a"]
                 df_b = st.session_state["rec_b"]
-                st.dataframe(df_a, use_container_width=True)
-                st.dataframe(df_b, use_container_width=True)
+                st.dataframe(df_a, width="stretch")
+                st.dataframe(df_b, width="stretch")
 
                 sum_a = df_a["Beløp_NOK"].sum()
                 sum_b = df_b["Beløp_Bank"].sum()
@@ -1406,18 +1565,16 @@ STEG 2: NY KORREKT BOKFØRING
             st.subheader("🇪🇺 BOA, EU-Prosjekter & Lønnsmodul (215-Dagers Regelen)")
             col_eu1, col_eu2 = st.columns(2)
             with col_eu1:
-                arslonn = st.number_input("Årslønn i NOK (inkl. AGA/SPK):", value=850000.0, step=10000.0, key="num_eu_arslonn_v23")
-                timer = st.number_input("Registrerte timer i måneden:", value=45.0, step=5.0, key="num_eu_timer_v23")
+                arslonn = st.number_input("Årslønn i NOK (inkl. AGA/SPK):", value=850000.0, step=10000.0, key="num_eu_arslonn_v30")
+                timer = st.number_input("Registrerte timer i måneden:", value=45.0, step=5.0, key="num_eu_timer_v30")
             with col_eu2:
-                dagsats = arslonn / 215.0
-                timesats = dagsats / 7.5
-                krav_nok = timer * timesats
+                dagsats, timesats, krav_nok = calculate_eu_rates(arslonn, timer)
                 st.info(f"**Beregnet Dagsats:** kr {dagsats:,.2f}\n**Beregnet Timesats:** kr {timesats:,.2f}\n**Refusjonskrav EU:** kr {krav_nok:,.2f}")
 
         with tab3:
             st.subheader("📅 Årshjul, Rapporteringskalender & Årsavslutning")
             st.markdown("### 🗓️ Tertialer & Rapporteringsfrister (KD / DFØ)")
-            st.dataframe(pd.DataFrame(SCHEDULE_DATA), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(SCHEDULE_DATA), width="stretch", hide_index=True)
 
 
     # =========================================================================
@@ -1429,32 +1586,33 @@ STEG 2: NY KORREKT BOKFØRING
         with tab1:
             st.subheader("🔄 UiA Systemovergang til Xledger i 2027 — Datavask & Prosesskartlegging")
             st.markdown("### 📊 Unit4 (UBW) vs. Xledger (2027)")
-            st.dataframe(pd.DataFrame(XLEDGER_WORKFLOW_MAP), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(XLEDGER_WORKFLOW_MAP), width="stretch", hide_index=True)
 
             st.markdown("---")
             st.markdown("### 🧹 Masterdata Datavask-verktøy")
-            if st.button("📥 Last inn demo-data for Masterdata Datavask", key="btn_demo_xledger_v23"):
+            if st.button("📥 Last inn demo-data for Masterdata Datavask", key="btn_demo_xledger_v30"):
                 st.session_state["xl_demo"] = get_demo_xledger_data()
                 st.success("Demo-data for Leverandørregister lastet inn!")
 
             if "xl_demo" in st.session_state:
                 df_xl = st.session_state["xl_demo"]
-                st.dataframe(df_xl, use_container_width=True)
+                st.dataframe(df_xl, width="stretch")
                 dups = df_xl[df_xl.duplicated(subset=["Org_Nr"], keep=False)]
                 if not dups.empty:
                     st.warning(f"⚠️ Avdekket {len(dups)} potensielle duplikater på Org.Nr:")
-                    st.dataframe(dups, use_container_width=True)
+                    st.dataframe(dups, width="stretch")
 
         with tab2:
             st.subheader("🎯 Case-Quiz & Kompetanseheving for Økonomimedarbeidere")
-            if st.button("🎲 Generer Nytt Sjekk-spørsmål", key="btn_gen_quiz_q_v23"):
-                st.session_state["quiz_idx"] = (st.session_state.get("quiz_idx", 0) + 1) % len(QUIZ_QUESTIONS)
+            st.session_state.setdefault("quiz_idx", 0)
+            if st.button("🎲 Generer Nytt Sjekk-spørsmål", key="btn_gen_quiz_q_v30"):
+                st.session_state["quiz_idx"] = (st.session_state["quiz_idx"] + 1) % len(QUIZ_QUESTIONS)
 
             q_data = QUIZ_QUESTIONS[st.session_state.get("quiz_idx", 0)]
             st.markdown(f"**Spørsmål:** {q_data['Spørsmål']}")
-            user_ans = st.radio("Velg alternativ:", q_data["Alternativer"], key="radio_quiz_v23")
+            user_ans = st.radio("Velg alternativ:", q_data["Alternativer"], key="radio_quiz_v30")
             
-            if st.button("Sjekk Svar", key="btn_check_quiz_v23"):
+            if st.button("Sjekk Svar", key="btn_check_quiz_v30"):
                 if user_ans == q_data["Fasit"]:
                     st.success(f"✅ Riktig! {q_data['Forklaring']}")
                 else:
